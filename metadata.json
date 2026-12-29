@@ -1,0 +1,6 @@
+{
+  "name": "PRASHNA — Part 1 Android Foundation",
+  "description": "Native Kotlin and Jetpack Compose Android foundation for college students and faculty, with interactive screen preview and Gemini document analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

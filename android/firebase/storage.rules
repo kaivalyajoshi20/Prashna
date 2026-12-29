@@ -1,0 +1,85 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isGoogleVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAllowedImage() {
+      return request.resource.contentType.matches('image/(png|jpeg|webp)');
+    }
+
+    function isAllowedDocumentOrImage() {
+      return request.resource.contentType.matches('application/pdf')
+        || request.resource.contentType.matches('application/vnd\\.openxmlformats-officedocument\\.wordprocessingml\\.document')
+        || request.resource.contentType.matches('application/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet')
+        || request.resource.contentType.matches('application/vnd\\.openxmlformats-officedocument\\.presentationml\\.presentation')
+        || isAllowedImage();
+    }
+
+    function hasSafeFileName(name) {
+      return name.size() >= 1
+        && name.size() <= 128
+        && name.matches('^[a-zA-Z0-9._\\-]+$')
+        && !name.matches('.*\\.\\..*');
+    }
+
+    function isNotRestrictedClaim() {
+      return request.auth.token.accountStatus != 'RESTRICTED_READ_ONLY'
+        && request.auth.token.accountStatus != 'DEACTIVATED';
+    }
+
+    // Profile photos: owner-only write, verified image MIME, max 5 MB
+    match /avatars/{ownerUid}/{fileName} {
+      allow read: if isGoogleVerified();
+      allow write: if isGoogleVerified()
+        && isNotRestrictedClaim()
+        && request.auth.uid == ownerUid
+        && hasSafeFileName(fileName)
+        && request.resource.size <= 5 * 1024 * 1024
+        && isAllowedImage();
+    }
+
+    // Faculty credential proof uploads: owner write + read own only (admins access via console/SDK)
+    match /faculty-credentials/{collegeId}/{ownerUid}/{fileName} {
+      allow read: if isGoogleVerified() && request.auth.uid == ownerUid;
+      allow write: if isGoogleVerified()
+        && isNotRestrictedClaim()
+        && request.auth.uid == ownerUid
+        && hasSafeFileName(fileName)
+        && request.resource.size <= 10 * 1024 * 1024
+        && isAllowedDocumentOrImage();
+    }
+
+    // Part 3: Anonymous Q&A attachments.
+    // Path uses an opaque random upload ID rather than ownerUid inside client-visible metadata.
+    match /qa-attachments/{collegeId}/{itemId}/{fileName} {
+      allow read: if isGoogleVerified();
+      allow write: if isGoogleVerified()
+        && isNotRestrictedClaim()
+        && hasSafeFileName(fileName)
+        && request.resource.size <= 15 * 1024 * 1024
+        && isAllowedDocumentOrImage()
+        && request.resource.metadata.uploaderHash is string
+        && request.resource.metadata.collegeId == collegeId;
+    }
+
+    // Part 4: Versioned project evidence uploads (max 25 MB, immutable version path)
+    match /evidence/{collegeId}/{projectId}/{versionTag}/{fileName} {
+      allow read: if isGoogleVerified();
+      allow write: if isGoogleVerified()
+        && isNotRestrictedClaim()
+        && hasSafeFileName(fileName)
+        && hasSafeFileName(versionTag)
+        && request.resource.size <= 25 * 1024 * 1024
+        && isAllowedDocumentOrImage()
+        && request.resource.metadata.collegeId == collegeId
+        && request.resource.metadata.projectId == projectId;
+    }
+  }
+}

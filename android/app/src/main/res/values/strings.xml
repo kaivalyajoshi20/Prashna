@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">PRASHNA</string>
+    <string name="default_notification_channel_id">prashna_general</string>
+    <string name="default_notification_channel_name">Campus Updates</string>
+    <string name="security_notification_channel_id">prashna_security</string>
+    <string name="security_notification_channel_name">Verification &amp; Account</string>
+</resources>

@@ -1,0 +1,651 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe campus user profile. College verification, membership, and faculty approval flags are server-controlled.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 512 },
+        "bio": { "type": "string", "maxLength": 300 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "collegeName": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "department": { "type": "string", "maxLength": 100 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseName": { "type": "string", "maxLength": 120 },
+        "academicYear": { "type": "string", "enum": ["UNSPECIFIED", "YEAR_1", "YEAR_2", "YEAR_3", "YEAR_4", "POSTGRADUATE", "DOCTORAL", "FACULTY"] },
+        "accountType": { "type": "string", "enum": ["UNASSIGNED", "STUDENT", "FACULTY"] },
+        "verificationStatus": { "type": "string", "enum": ["UNVERIFIED", "PENDING", "VERIFIED", "EXPIRED", "REJECTED"] },
+        "facultyApprovalStatus": { "type": "string", "enum": ["NONE", "PENDING_REVIEW", "APPROVED", "REJECTED"] },
+        "facultyApproved": { "type": "boolean" },
+        "onboardingCompleted": { "type": "boolean" },
+        "profileCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "accountType", "verificationStatus", "facultyApprovalStatus", "facultyApproved", "onboardingCompleted", "profileCompleted", "createdAt", "updatedAt"]
+    },
+    "UserPrivatePii": {
+      "title": "UserPrivatePii",
+      "description": "Owner- and admin-only PII record storing Google email, verified college email, institutional domain, employee/roll ID, and FCM token.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "googleEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "collegeEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "collegeEmailVerified": { "type": "boolean" },
+        "institutionalDomain": { "type": "string", "maxLength": 120 },
+        "rollOrEmployeeId": { "type": "string", "maxLength": 60 },
+        "fcmToken": { "type": "string", "maxLength": 512 },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "googleEmail", "collegeEmail", "collegeEmailVerified", "institutionalDomain", "updatedAt"]
+    },
+    "College": {
+      "title": "College",
+      "description": "Multi-college institution record managed by platform admins.",
+      "type": "object",
+      "properties": {
+        "collegeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "requiresFacultyApproval": { "type": "boolean" }
+      },
+      "required": ["collegeId", "code", "name", "city", "active", "requiresFacultyApproval"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Department scoped strictly to a single collegeId.",
+      "type": "object",
+      "properties": {
+        "departmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 24 },
+        "name": { "type": "string", "maxLength": 100 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["departmentId", "collegeId", "code", "name", "active"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Academic program/course scoped strictly to collegeId and departmentId.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 24 },
+        "name": { "type": "string", "maxLength": 120 },
+        "durationYears": { "type": "integer" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["courseId", "collegeId", "departmentId", "code", "name", "durationYears", "active"]
+    },
+    "CollegeDomain": {
+      "title": "CollegeDomain",
+      "description": "Admin-managed approved email domain linked to a specific collegeId.",
+      "type": "object",
+      "properties": {
+        "domain": { "type": "string", "maxLength": 120 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "institutionName": { "type": "string", "maxLength": 120 },
+        "requiresFacultyAllowlist": { "type": "boolean" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["domain", "collegeId", "institutionName", "requiresFacultyAllowlist", "active"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "Authoritative user-to-college relationship using deterministic ID {uid}_{collegeId} to prevent duplicate memberships.",
+      "type": "object",
+      "properties": {
+        "membershipId": { "type": "string", "maxLength": 256 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["STUDENT", "FACULTY"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING_APPROVAL", "SUSPENDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["membershipId", "uid", "collegeId", "departmentId", "role", "status", "createdAt", "updatedAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "College email verification state tracked strictly by trusted Cloud Functions (OTP hashes remain in private server-only collection).",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "collegeEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "domain": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["PENDING", "VERIFIED", "EXPIRED", "LOCKED", "REJECTED"] },
+        "attemptsRemaining": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "resendAvailableAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "uid", "collegeId", "collegeEmail", "domain", "status", "attemptsRemaining", "expiresAt", "updatedAt"]
+    },
+    "FacultyApproval": {
+      "title": "FacultyApproval",
+      "description": "Trusted admin review queue preventing unauthorized faculty self-escalation.",
+      "type": "object",
+      "properties": {
+        "approvalId": { "type": "string", "maxLength": 256 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "employeeId": { "type": "string", "maxLength": 60 },
+        "credentialStoragePath": { "type": "string", "maxLength": 320 },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED"] },
+        "reviewedByAdminUid": { "type": "string", "maxLength": 128 },
+        "reviewNotes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["approvalId", "uid", "collegeId", "departmentId", "designation", "status", "createdAt", "updatedAt"]
+    },
+    "AnonymousIdentity": {
+      "title": "AnonymousIdentity",
+      "description": "Consistent per-college anonymous persona derived server-side with HMAC-SHA256. Never exposed to peers.",
+      "type": "object",
+      "properties": {
+        "identityId": { "type": "string", "maxLength": 256 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "alias": { "type": "string", "maxLength": 64 },
+        "handle": { "type": "string", "maxLength": 64 },
+        "badgeColor": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["identityId", "uid", "collegeId", "alias", "handle", "badgeColor"]
+    },
+    "ConfidentialAuthorMapping": {
+      "title": "ConfidentialAuthorMapping",
+      "description": "Server-only mapping linking anonymous content IDs to real authorUid. Zero direct client access.",
+      "type": "object",
+      "properties": {
+        "mappingId": { "type": "string", "maxLength": 256 },
+        "targetType": { "type": "string", "enum": ["QUESTION", "ANSWER", "COMMENT"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "anonymousAlias": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mappingId", "targetType", "targetId", "collegeId", "authorUid", "anonymousAlias"]
+    },
+    "IdentityAccessLog": {
+      "title": "IdentityAccessLog",
+      "description": "Immutable audit log written whenever authorized faculty disclose an anonymous author.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["QUESTION", "ANSWER", "COMMENT"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "anonymousAlias": { "type": "string", "maxLength": 64 },
+        "requestedByFacultyUid": { "type": "string", "maxLength": 128 },
+        "reasonCategory": { "type": "string", "maxLength": 48 },
+        "justification": { "type": "string", "maxLength": 500 },
+        "requestedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "collegeId", "targetType", "targetId", "requestedByFacultyUid", "reasonCategory", "justification", "requestedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Public-safe anonymous academic question. Contains NO authorUid or personal data.",
+      "type": "object",
+      "properties": {
+        "questionId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "maxLength": 100 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 180 },
+        "body": { "type": "string", "maxLength": 6000 },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "anonymousAlias": { "type": "string", "maxLength": 64 },
+        "anonymousHandle": { "type": "string", "maxLength": 64 },
+        "answerCount": { "type": "integer" },
+        "commentCount": { "type": "integer" },
+        "helpfulCount": { "type": "integer" },
+        "upvoteCount": { "type": "integer" },
+        "viewCount": { "type": "integer" },
+        "hasAcceptedAnswer": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PUBLISHED", "DELETED"] }
+      },
+      "required": ["questionId", "collegeId", "departmentId", "subject", "title", "body", "anonymousAlias", "status"]
+    },
+    "Answer": {
+      "title": "Answer",
+      "description": "Anonymous academic answer with NO authorUid.",
+      "type": "object",
+      "properties": {
+        "answerId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "body": { "type": "string", "maxLength": 6000 },
+        "anonymousAlias": { "type": "string", "maxLength": 64 },
+        "upvoteCount": { "type": "integer" },
+        "isHelpful": { "type": "boolean" },
+        "isAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PUBLISHED", "DELETED"] }
+      },
+      "required": ["answerId", "questionId", "collegeId", "body", "anonymousAlias", "status"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Threaded anonymous comment or reply on a question.",
+      "type": "object",
+      "properties": {
+        "commentId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "body": { "type": "string", "maxLength": 1200 },
+        "anonymousAlias": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["PUBLISHED", "DELETED"] }
+      },
+      "required": ["commentId", "questionId", "collegeId", "body", "anonymousAlias", "status"]
+    },
+    "Vote": {
+      "title": "Vote",
+      "description": "Deterministic single-vote record {uid}_{targetType}_{targetId}. Voter identities are never exposed publicly.",
+      "type": "object",
+      "properties": {
+        "voteId": { "type": "string", "maxLength": 256 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["QUESTION", "ANSWER"] },
+        "targetId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["voteId", "uid", "collegeId", "targetType", "targetId"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Owner-only deterministic question bookmark {uid}_{questionId}.",
+      "type": "object",
+      "properties": {
+        "bookmarkId": { "type": "string", "maxLength": 256 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["bookmarkId", "uid", "collegeId", "questionId"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Moderation report for spam, harassment, abusive content, or malicious attachments.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["QUESTION", "ANSWER", "COMMENT"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 48 },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "DISMISSED", "ACTIONED"] }
+      },
+      "required": ["reportId", "collegeId", "reporterUid", "targetType", "targetId", "category", "status"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification synchronized with FCM push events.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 240 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "isRead": { "type": "boolean" }
+      },
+      "required": ["notificationId", "recipientUid", "collegeId", "type", "title", "isRead"]
+    },
+    "NotificationPreferences": {
+      "title": "NotificationPreferences",
+      "description": "User-controlled academic notification toggles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "newAnswers": { "type": "boolean" },
+        "commentReplies": { "type": "boolean" },
+        "helpfulMarks": { "type": "boolean" },
+        "acceptedAnswers": { "type": "boolean" },
+        "discussionUpdates": { "type": "boolean" }
+      },
+      "required": ["uid", "newAnswers", "commentReplies", "helpfulMarks", "acceptedAnswers", "discussionUpdates"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Individual or group academic project scoped to a single collegeId and departmentId.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "maxLength": 100 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "semester": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "objectives": { "type": "array", "items": { "type": "string" } },
+        "isGroupProject": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "assignedFacultyUids": { "type": "array", "items": { "type": "string" } },
+        "latestApprovalStatus": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "ADDITIONAL_EVIDENCE_REQUIRED", "APPROVED", "REJECTED", "RESUBMITTED"] },
+        "milestoneCount": { "type": "integer" },
+        "completedMilestones": { "type": "integer" },
+        "submissionCount": { "type": "integer" },
+        "progressPercent": { "type": "integer" },
+        "deadlineEpochMs": { "type": "integer" },
+        "archived": { "type": "boolean" }
+      },
+      "required": ["projectId", "collegeId", "departmentId", "subject", "title", "ownerUid", "latestApprovalStatus"]
+    },
+    "ProjectMember": {
+      "title": "ProjectMember",
+      "description": "Team membership record scoped to a projectId and collegeId.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 256 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["ACTIVE", "REMOVED"] }
+      },
+      "required": ["memberId", "projectId", "collegeId", "uid", "role", "status"]
+    },
+    "ProjectMilestone": {
+      "title": "ProjectMilestone",
+      "description": "Project milestone with completion status and due timestamp.",
+      "type": "object",
+      "properties": {
+        "milestoneId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "dueEpochMs": { "type": "integer" },
+        "completed": { "type": "boolean" }
+      },
+      "required": ["milestoneId", "projectId", "collegeId", "title", "completed"]
+    },
+    "ProjectSubmission": {
+      "title": "ProjectSubmission",
+      "description": "Versioned evidence submission. Earlier versions remain immutable when resubmitting.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "milestoneId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "integer" },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "repoUrl": { "type": "string", "maxLength": 512 },
+        "videoUrl": { "type": "string", "maxLength": 512 },
+        "demoUrl": { "type": "string", "maxLength": 512 },
+        "evidenceCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "ADDITIONAL_EVIDENCE_REQUIRED", "APPROVED", "REJECTED", "RESUBMITTED"] },
+        "officialApprovalGranted": { "type": "boolean" },
+        "evidenceInsufficient": { "type": "boolean" },
+        "facultyFeedback": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["submissionId", "projectId", "collegeId", "version", "title", "status", "officialApprovalGranted"]
+    },
+    "SubmissionEvidence": {
+      "title": "SubmissionEvidence",
+      "description": "Evidence file metadata with Storage path and SHA-256 checksum.",
+      "type": "object",
+      "properties": {
+        "evidenceId": { "type": "string", "maxLength": 128 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "maxLength": 128 },
+        "mimeType": { "type": "string", "maxLength": 128 },
+        "sizeBytes": { "type": "integer" },
+        "storagePath": { "type": "string", "maxLength": 512 },
+        "sha256Checksum": { "type": "string", "maxLength": 64 },
+        "version": { "type": "integer" }
+      },
+      "required": ["evidenceId", "submissionId", "projectId", "collegeId", "fileName", "mimeType", "sizeBytes", "storagePath", "version"]
+    },
+    "FacultyAssignment": {
+      "title": "FacultyAssignment",
+      "description": "Server-managed {projectId}_{facultyUid} record authorizing official review and de-identified peer feedback inspection.",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string", "maxLength": 256 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "facultyUid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "maxLength": 48 }
+      },
+      "required": ["assignmentId", "projectId", "collegeId", "facultyUid"]
+    },
+    "SubmissionApproval": {
+      "title": "SubmissionApproval",
+      "description": "Immutable official faculty approval/rejection audit record. Distinct from Part 2 /faculty_approvals (faculty role onboarding).",
+      "type": "object",
+      "properties": {
+        "approvalId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "reviewedByFacultyUid": { "type": "string", "maxLength": 128 },
+        "decision": { "type": "string", "enum": ["UNDER_REVIEW", "ADDITIONAL_EVIDENCE_REQUIRED", "APPROVED", "REJECTED"] },
+        "feedback": { "type": "string", "maxLength": 2000 },
+        "evidenceInsufficient": { "type": "boolean" }
+      },
+      "required": ["approvalId", "projectId", "submissionId", "collegeId", "reviewedByFacultyUid", "decision"]
+    },
+    "AssessmentCriterion": {
+      "title": "AssessmentCriterion",
+      "description": "Rubric criterion with scoring weight and max score.",
+      "type": "object",
+      "properties": {
+        "criterionId": { "type": "string", "maxLength": 64 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 80 },
+        "weightPercent": { "type": "integer" },
+        "maxScore": { "type": "integer" }
+      },
+      "required": ["criterionId", "label", "weightPercent", "maxScore"]
+    },
+    "PeerAssessmentCampaign": {
+      "title": "PeerAssessmentCampaign",
+      "description": "Peer evaluation campaign configuration including k-anonymity minimum evaluation threshold.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "minEvaluationsRequired": { "type": "integer" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["campaignId", "collegeId", "minEvaluationsRequired", "active"]
+    },
+    "PeerAssessmentAssignment": {
+      "title": "PeerAssessmentAssignment",
+      "description": "Student-assigned peer evaluation task (self-evaluation blocked server-side).",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string", "maxLength": 256 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectTitle": { "type": "string", "maxLength": 160 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "evaluatorUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["PENDING", "COMPLETED"] }
+      },
+      "required": ["assignmentId", "campaignId", "projectId", "submissionId", "collegeId", "evaluatorUid", "status"]
+    },
+    "PeerAssessment": {
+      "title": "PeerAssessment",
+      "description": "Server-only opaque evaluation record with NO evaluatorUid and hour-bucketed submittedBucketMs. Zero direct client access.",
+      "type": "object",
+      "properties": {
+        "evaluationId": { "type": "string", "maxLength": 128 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "overallScore": { "type": "number" },
+        "criterionScores": { "type": "object" },
+        "writtenFeedback": { "type": "string", "maxLength": 2000 },
+        "improvementSuggestion": { "type": "string", "maxLength": 1000 },
+        "submittedBucketMs": { "type": "integer" }
+      },
+      "required": ["evaluationId", "campaignId", "projectId", "collegeId", "overallScore", "submittedBucketMs"]
+    },
+    "ConfidentialEvaluatorMapping": {
+      "title": "ConfidentialEvaluatorMapping",
+      "description": "Server-only link enforcing duplicate-evaluation prevention without exposing evaluatorUid. Zero direct client access.",
+      "type": "object",
+      "properties": {
+        "mappingId": { "type": "string", "maxLength": 256 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "evaluatorUid": { "type": "string", "maxLength": 128 },
+        "evaluationId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["mappingId", "campaignId", "projectId", "evaluatorUid", "evaluationId"]
+    },
+    "AssessmentResult": {
+      "title": "AssessmentResult",
+      "description": "Aggregated k-anonymous peer feedback. Students may read ONLY when thresholdMet == true.",
+      "type": "object",
+      "properties": {
+        "resultId": { "type": "string", "maxLength": 256 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "evaluationCount": { "type": "integer" },
+        "minEvaluationsRequired": { "type": "integer" },
+        "thresholdMet": { "type": "boolean" },
+        "averageOverallScore": { "type": "number" },
+        "criterionAverages": { "type": "object" },
+        "improvementSuggestions": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["resultId", "campaignId", "projectId", "collegeId", "evaluationCount", "minEvaluationsRequired", "thresholdMet"]
+    },
+    "ProjectActivityLog": {
+      "title": "ProjectActivityLog",
+      "description": "Immutable timeline audit trail for project lifecycle, evidence submissions, approvals, and audited disclosures.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "createdAtEpochMs": { "type": "integer" }
+      },
+      "required": ["logId", "projectId", "collegeId", "action", "summary", "actorRole"]
+    },
+    "ModerationAction": {
+      "title": "ModerationAction",
+      "description": "Immutable decision record created by the platform super admin for content moderation or read-only account restriction.",
+      "type": "object",
+      "properties": {
+        "actionId": { "type": "string", "maxLength": 128 },
+        "reportId": { "type": "string", "maxLength": 128 },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["QUESTION", "ANSWER", "COMMENT", "USER"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "decision": { "type": "string", "enum": ["DISMISS", "WARN", "REMOVE_CONTENT", "RESTRICT_READ_ONLY", "DEACTIVATED", "REINSTATE"] },
+        "reason": { "type": "string", "maxLength": 400 },
+        "moderatorUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["actionId", "collegeId", "targetType", "targetId", "decision", "reason", "moderatorUid"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Immutable platform-wide security event log readable only by the platform super admin.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "outcome": { "type": "string", "enum": ["SUCCESS", "DENIED"] },
+        "collegeId": { "type": "string", "maxLength": 128 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["logId", "eventType", "actorUid", "outcome", "collegeId", "summary"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration doc managed exclusively by the super admin.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "activeSemesterLabel": { "type": "string", "maxLength": 60 },
+        "defaultMinPeerEvaluations": { "type": "integer" },
+        "maxEvidenceUploadMb": { "type": "integer" },
+        "updatedByAdminUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["maintenanceMode", "activeSemesterLabel", "defaultMinPeerEvaluations", "maxEvidenceUploadMb"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Public-safe user profile documents." },
+    "/users/{uid}/private/info": { "schema": { "$ref": "#/entities/UserPrivatePii" }, "description": "Owner- and admin-only PII record." },
+    "/colleges/{collegeId}": { "schema": { "$ref": "#/entities/College" }, "description": "Multi-college directory." },
+    "/departments/{departmentId}": { "schema": { "$ref": "#/entities/Department" }, "description": "College-scoped departments." },
+    "/courses/{courseId}": { "schema": { "$ref": "#/entities/Course" }, "description": "Department- and college-scoped courses." },
+    "/college_domains/{domainId}": { "schema": { "$ref": "#/entities/CollegeDomain" }, "description": "Approved institutional domains linked to colleges." },
+    "/memberships/{membershipId}": { "schema": { "$ref": "#/entities/Membership" }, "description": "Deterministic {uid}_{collegeId} memberships." },
+    "/verification_requests/{requestId}": { "schema": { "$ref": "#/entities/VerificationRequest" }, "description": "Owner-readable, backend-mutated email verification records." },
+    "/faculty_approvals/{approvalId}": { "schema": { "$ref": "#/entities/FacultyApproval" }, "description": "Admin-reviewed faculty verification queue." },
+    "/anonymous_identities/{identityId}": { "schema": { "$ref": "#/entities/AnonymousIdentity" }, "description": "Owner-only consistent college alias." },
+    "/confidential_author_mappings/{mappingId}": { "schema": { "$ref": "#/entities/ConfidentialAuthorMapping" }, "description": "Server-only real author identity link (zero client access)." },
+    "/identity_access_logs/{logId}": { "schema": { "$ref": "#/entities/IdentityAccessLog" }, "description": "Immutable faculty disclosure audit trail." },
+    "/questions/{questionId}": { "schema": { "$ref": "#/entities/Question" }, "description": "Public-safe anonymous academic questions." },
+    "/question_drafts/{draftId}": { "schema": { "$ref": "#/entities/Question" }, "description": "Owner-only saved drafts isolated from feeds." },
+    "/answers/{answerId}": { "schema": { "$ref": "#/entities/Answer" }, "description": "Anonymous academic answers." },
+    "/comments/{commentId}": { "schema": { "$ref": "#/entities/Comment" }, "description": "Threaded anonymous comments and replies." },
+    "/votes/{voteId}": { "schema": { "$ref": "#/entities/Vote" }, "description": "Private deterministic vote deduplication records." },
+    "/bookmarks/{bookmarkId}": { "schema": { "$ref": "#/entities/Bookmark" }, "description": "Owner-only question bookmarks." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Moderation reports queue." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "Owner-only Q&A notifications." },
+    "/user_notification_preferences/{uid}": { "schema": { "$ref": "#/entities/NotificationPreferences" }, "description": "Per-user notification preferences." },
+    "/projects/{projectId}": { "schema": { "$ref": "#/entities/Project" }, "description": "Academic projects scoped by collegeId." },
+    "/project_members/{memberId}": { "schema": { "$ref": "#/entities/ProjectMember" }, "description": "Project team memberships." },
+    "/project_milestones/{milestoneId}": { "schema": { "$ref": "#/entities/ProjectMilestone" }, "description": "Project milestones and deadlines." },
+    "/project_submissions/{submissionId}": { "schema": { "$ref": "#/entities/ProjectSubmission" }, "description": "Versioned project evidence submissions." },
+    "/submission_evidence/{evidenceId}": { "schema": { "$ref": "#/entities/SubmissionEvidence" }, "description": "Immutable evidence metadata and SHA-256 checksums." },
+    "/faculty_assignments/{assignmentId}": { "schema": { "$ref": "#/entities/FacultyAssignment" }, "description": "Assigned faculty authorization records." },
+    "/submission_approvals/{approvalId}": { "schema": { "$ref": "#/entities/SubmissionApproval" }, "description": "Immutable official project submission approval/rejection records (avoids collision with Part 2 /faculty_approvals)." },
+    "/assessment_criteria/{criterionId}": { "schema": { "$ref": "#/entities/AssessmentCriterion" }, "description": "Peer assessment rubric criteria and weights." },
+    "/peer_assessment_campaigns/{campaignId}": { "schema": { "$ref": "#/entities/PeerAssessmentCampaign" }, "description": "Peer evaluation campaigns with k-anonymity threshold." },
+    "/peer_assessment_assignments/{assignmentId}": { "schema": { "$ref": "#/entities/PeerAssessmentAssignment" }, "description": "Assigned confidential peer evaluation tasks." },
+    "/peer_assessments/{evaluationId}": { "schema": { "$ref": "#/entities/PeerAssessment" }, "description": "Server-only opaque peer evaluations (allow read, write: if false)." },
+    "/confidential_evaluator_mappings/{mappingId}": { "schema": { "$ref": "#/entities/ConfidentialEvaluatorMapping" }, "description": "Server-only duplicate-prevention evaluator link (allow read, write: if false)." },
+    "/assessment_results/{resultId}": { "schema": { "$ref": "#/entities/AssessmentResult" }, "description": "Aggregated k-anonymous peer feedback (student reads gated on thresholdMet == true)." },
+    "/project_activity_logs/{logId}": { "schema": { "$ref": "#/entities/ProjectActivityLog" }, "description": "Immutable project progress and audit timeline." },
+    "/moderation_actions/{actionId}": { "schema": { "$ref": "#/entities/ModerationAction" }, "description": "Immutable super admin moderation and read-only restriction decisions." },
+    "/security_audit_logs/{logId}": { "schema": { "$ref": "#/entities/SecurityAuditLog" }, "description": "Immutable platform-wide security audit trail." },
+    "/platform_settings/{docId}": { "schema": { "$ref": "#/entities/PlatformSettings" }, "description": "Single global configuration doc readable by signed-in clients, mutated by super admin only." }
+  }
+}

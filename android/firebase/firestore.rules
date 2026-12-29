@@ -1,0 +1,694 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Hardened Helper Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isGoogleVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isGoogleVerified()
+        && (
+          request.auth.token.platformAdmin == true
+          || (
+            exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+            && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active != false
+          )
+        );
+    }
+
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    // Immediate read-only restriction mode enforced across every client write
+    function isNotRestricted() {
+      return isSignedIn()
+        && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || !('accountStatus' in userDoc(request.auth.uid))
+          || userDoc(request.auth.uid).accountStatus == 'ACTIVE'
+        );
+    }
+
+    function isCollegeEmailVerifiedUser() {
+      return isGoogleVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc(request.auth.uid).verificationStatus == 'VERIFIED';
+    }
+
+    // Enforces strict cross-college isolation via authoritative deterministic membership ID
+    function hasActiveMembership(collegeId) {
+      return isCollegeEmailVerifiedUser()
+        && isValidId(collegeId)
+        && exists(/databases/$(database)/documents/memberships/$(request.auth.uid + '_' + collegeId))
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid + '_' + collegeId)).data.status == 'ACTIVE';
+    }
+
+    function isAuthorizedFacultyInCollege(collegeId) {
+      return hasActiveMembership(collegeId)
+        && userDoc(request.auth.uid).accountType == 'FACULTY'
+        && userDoc(request.auth.uid).facultyApproved == true
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid + '_' + collegeId)).data.role == 'FACULTY';
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'accountType', 'verificationStatus',
+          'facultyApprovalStatus', 'facultyApproved', 'onboardingCompleted',
+          'profileCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'photoUrl', 'bio', 'collegeId', 'collegeName',
+          'departmentId', 'department', 'courseId', 'courseName', 'academicYear',
+          'accountType', 'verificationStatus', 'facultyApprovalStatus',
+          'facultyApproved', 'onboardingCompleted', 'profileCompleted',
+          'accountStatus', 'restrictionReason', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && (!('collegeId' in data) || (data.collegeId is string && data.collegeId.size() <= 128))
+        && (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() <= 120))
+        && (!('departmentId' in data) || (data.departmentId is string && data.departmentId.size() <= 128))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 100))
+        && (!('courseId' in data) || (data.courseId is string && data.courseId.size() <= 128))
+        && (!('courseName' in data) || (data.courseName is string && data.courseName.size() <= 120))
+        && (!('academicYear' in data) || data.academicYear in [
+          'UNSPECIFIED', 'YEAR_1', 'YEAR_2', 'YEAR_3', 'YEAR_4', 'POSTGRADUATE', 'DOCTORAL', 'FACULTY'
+        ])
+        && data.accountType in ['UNASSIGNED', 'STUDENT', 'FACULTY']
+        && data.verificationStatus in ['UNVERIFIED', 'PENDING', 'VERIFIED', 'EXPIRED', 'REJECTED']
+        && data.facultyApprovalStatus in ['NONE', 'PENDING_REVIEW', 'APPROVED', 'REJECTED']
+        && data.facultyApproved is bool
+        && data.onboardingCompleted is bool
+        && data.profileCompleted is bool
+        && (!('accountStatus' in data) || data.accountStatus in ['ACTIVE', 'RESTRICTED_READ_ONLY', 'DEACTIVATED'])
+        && (!('restrictionReason' in data) || (data.restrictionReason is string && data.restrictionReason.size() <= 400))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivatePii(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'googleEmail', 'collegeEmail', 'collegeEmailVerified', 'institutionalDomain', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'googleEmail', 'collegeEmail', 'collegeEmailVerified', 'institutionalDomain',
+          'rollOrEmployeeId', 'fcmToken', 'lastLoginAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.googleEmail is string && data.googleEmail.size() <= 160
+        && data.collegeEmail is string && data.collegeEmail.size() <= 160
+        && data.collegeEmailVerified is bool
+        && data.institutionalDomain is string && data.institutionalDomain.size() <= 120
+        && (!('rollOrEmployeeId' in data) || (data.rollOrEmployeeId is string && data.rollOrEmployeeId.size() <= 60))
+        && (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512))
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Admins & Server-Only Collections (Zero client access)
+    // -------------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isOwner(uid) && isGoogleVerified();
+      allow list, create, update, delete: if false;
+    }
+
+    match /otp_secrets/{uid} {
+      allow read, write: if false; // Admin SDK Cloud Functions only
+    }
+
+    match /verified_college_emails/{emailHash} {
+      allow read, write: if false; // Duplicate-claim uniqueness index (Cloud Functions only)
+    }
+
+    match /faculty_allowlist/{emailHash} {
+      allow read, write: if false; // Admin SDK Cloud Functions only
+    }
+
+    // -------------------------------------------------------------------------
+    // Multi-College Ecosystem Catalog
+    // -------------------------------------------------------------------------
+    match /college_domains/{domainId} {
+      allow get: if isSignedIn() && isValidId(domainId);
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow create, update, delete: if false; // Admin SDK only
+    }
+
+    match /colleges/{collegeId} {
+      allow get: if isSignedIn() && isValidId(collegeId) && (resource.data.active == true || isAdmin());
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow create, update, delete: if false; // Admin SDK only
+    }
+
+    // Departments & Courses are scoped to authorized college users (no cross-college enumeration
+    // once college verification attaches the user's collegeId; admins bypass).
+    match /departments/{departmentId} {
+      allow get: if isGoogleVerified()
+        && isValidId(departmentId)
+        && resource.data.active == true
+        && (
+          isAdmin()
+          || hasActiveMembership(resource.data.collegeId)
+          || (isCollegeEmailVerifiedUser() && userDoc(request.auth.uid).collegeId == resource.data.collegeId)
+        );
+      allow list: if isGoogleVerified()
+        && resource.data.active == true
+        && (
+          isAdmin()
+          || (isCollegeEmailVerifiedUser() && userDoc(request.auth.uid).collegeId == resource.data.collegeId)
+        );
+      allow create, update, delete: if false;
+    }
+
+    match /courses/{courseId} {
+      allow get: if isGoogleVerified()
+        && isValidId(courseId)
+        && resource.data.active == true
+        && (
+          isAdmin()
+          || hasActiveMembership(resource.data.collegeId)
+          || (isCollegeEmailVerifiedUser() && userDoc(request.auth.uid).collegeId == resource.data.collegeId)
+        );
+      allow list: if isGoogleVerified()
+        && resource.data.active == true
+        && (
+          isAdmin()
+          || (isCollegeEmailVerifiedUser() && userDoc(request.auth.uid).collegeId == resource.data.collegeId)
+        );
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // User Profiles & Split PII (Strict privilege lock + cross-college boundary)
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isSignedIn()
+        && isValidId(uid)
+        && (
+          isOwner(uid)
+          || isAdmin()
+          || (
+            isAuthorizedFacultyInCollege(resource.data.collegeId)
+            && resource.data.collegeId == userDoc(request.auth.uid).collegeId
+          )
+        );
+      allow list: if isAdmin();
+
+      // Clients may only bootstrap an UNASSIGNED + UNVERIFIED + unapproved profile.
+      allow create: if isGoogleVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().accountType == 'UNASSIGNED'
+        && incoming().verificationStatus == 'UNVERIFIED'
+        && incoming().facultyApprovalStatus == 'NONE'
+        && incoming().facultyApproved == false
+        && incoming().onboardingCompleted == false
+        && incoming().profileCompleted == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Owner may edit ONLY non-privileged cosmetic profile fields.
+      // accountType, verificationStatus, facultyApproved, collegeId, onboardingCompleted are immutable to clients.
+      allow update: if isGoogleVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(uid)
+            && isNotRestricted()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'bio', 'profileCompleted', 'updatedAt'])
+            && incoming().accountType == existing().accountType
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().facultyApprovalStatus == existing().facultyApprovalStatus
+            && incoming().facultyApproved == existing().facultyApproved
+            && incoming().collegeId == existing().collegeId
+            && incoming().departmentId == existing().departmentId
+            && incoming().courseId == existing().courseId
+            && incoming().academicYear == existing().academicYear
+            && incoming().onboardingCompleted == existing().onboardingCompleted
+            && incoming().accountStatus == existing().accountStatus
+          )
+        );
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && docId == 'info' && (isOwner(uid) || isAdmin());
+        allow list: if false;
+
+        allow create: if isGoogleVerified()
+          && docId == 'info'
+          && isOwner(uid)
+          && isValidPrivatePii(incoming(), uid)
+          && incoming().collegeEmailVerified == false
+          && incoming().updatedAt == request.time;
+
+        // Owner may only rotate fcmToken or lastLoginAt; collegeEmail & verification flags are server-locked.
+        allow update: if isGoogleVerified()
+          && docId == 'info'
+          && isValidPrivatePii(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() || (
+              isOwner(uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['fcmToken', 'lastLoginAt', 'updatedAt'])
+              && incoming().googleEmail == existing().googleEmail
+              && incoming().collegeEmail == existing().collegeEmail
+              && incoming().collegeEmailVerified == existing().collegeEmailVerified
+              && incoming().institutionalDomain == existing().institutionalDomain
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // Owner-only private index of their own anonymous Q&A item IDs (Cloud Functions write only).
+      // Lets clients display Edit/Delete/Accept controls without ever putting authorUid in public docs.
+      match /authored_items/{mappingId} {
+        allow get, list: if isGoogleVerified() && isOwner(uid);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Memberships (Deterministic {uid}_{collegeId} — Backend write only)
+    // -------------------------------------------------------------------------
+    match /memberships/{membershipId} {
+      allow get: if isGoogleVerified()
+        && isValidId(membershipId)
+        && (
+          resource.data.uid == request.auth.uid
+          || isAuthorizedFacultyInCollege(resource.data.collegeId)
+          || isAdmin()
+        );
+      allow list: if isGoogleVerified()
+        && (
+          resource.data.uid == request.auth.uid
+          || isAdmin()
+        );
+      allow create, update, delete: if false; // Cloud Functions only
+    }
+
+    // -------------------------------------------------------------------------
+    // Verification Requests (Owner reads own status; Cloud Functions write only)
+    // -------------------------------------------------------------------------
+    match /verification_requests/{requestId} {
+      allow get: if isGoogleVerified()
+        && isValidId(requestId)
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isGoogleVerified()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false; // Cloud Functions only
+    }
+
+    // -------------------------------------------------------------------------
+    // Faculty Approvals (Prevents self-escalation; Admin review only)
+    // -------------------------------------------------------------------------
+    match /faculty_approvals/{approvalId} {
+      allow get: if isGoogleVerified()
+        && isValidId(approvalId)
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isGoogleVerified()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false; // Cloud Functions only
+    }
+
+    // -------------------------------------------------------------------------
+    // Part 3: Anonymous Questions & Academic Community (Strict Privacy & RBAC)
+    // -------------------------------------------------------------------------
+
+    // Consistent anonymous alias per user+college; owner may read ONLY their own alias doc.
+    match /anonymous_identities/{identityId} {
+      allow get: if isGoogleVerified()
+        && isValidId(identityId)
+        && resource.data.uid == request.auth.uid
+        && hasActiveMembership(resource.data.collegeId);
+      allow list, create, update, delete: if false;
+    }
+
+    // CRITICAL: Zero direct client read/write access (even faculty cannot query directly).
+    // Faculty disclosure MUST go through `discloseQuestionAuthor` Cloud Function for audit logging.
+    match /confidential_author_mappings/{mappingId} {
+      allow read, write: if false;
+    }
+
+    // Legacy reserved path kept locked for zero leakage
+    match /questionIdentities/{questionId} {
+      allow read, write: if false;
+    }
+
+    // Immutable audit trail for faculty identity disclosures
+    match /identity_access_logs/{logId} {
+      allow get, list: if isGoogleVerified()
+        && (
+          isAdmin()
+          || (
+            isAuthorizedFacultyInCollege(resource.data.collegeId)
+            && resource.data.requestedByFacultyUid == request.auth.uid
+          )
+        );
+      allow create, update, delete: if false; // Cloud Functions only
+    }
+
+    // Public-safe anonymous questions — NEVER store authorUid or PII in this collection
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId)
+        && hasActiveMembership(resource.data.collegeId)
+        && resource.data.status == 'PUBLISHED';
+      allow list: if hasActiveMembership(resource.data.collegeId)
+        && resource.data.status == 'PUBLISHED';
+      allow create, update, delete: if false; // Cloud Functions only
+    }
+
+    // Private drafts isolated from college feeds and peers
+    match /question_drafts/{draftId} {
+      allow get, list: if isGoogleVerified()
+        && resource.data.ownerUid == request.auth.uid;
+      allow create: if isGoogleVerified()
+        && isNotRestricted()
+        && isValidId(draftId)
+        && incoming().ownerUid == request.auth.uid
+        && hasActiveMembership(incoming().collegeId)
+        && incoming().keys().hasOnly([
+          'draftId', 'ownerUid', 'collegeId', 'departmentId', 'subject',
+          'title', 'body', 'tags', 'attachments', 'updatedAt'
+        ])
+        && incoming().title is string && incoming().title.size() <= 180
+        && incoming().body is string && incoming().body.size() <= 6000;
+      allow update: if isGoogleVerified()
+        && isNotRestricted()
+        && resource.data.ownerUid == request.auth.uid
+        && incoming().ownerUid == resource.data.ownerUid
+        && incoming().collegeId == resource.data.collegeId;
+      allow delete: if isGoogleVerified()
+        && isNotRestricted()
+        && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Anonymous answers — ZERO authorUid; mutations through Cloud Functions
+    match /answers/{answerId} {
+      allow get: if isValidId(answerId)
+        && hasActiveMembership(resource.data.collegeId)
+        && resource.data.status == 'PUBLISHED';
+      allow list: if hasActiveMembership(resource.data.collegeId)
+        && resource.data.status == 'PUBLISHED';
+      allow create, update, delete: if false;
+    }
+
+    // Anonymous threaded comments & replies — ZERO authorUid; mutations through Cloud Functions
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId)
+        && hasActiveMembership(resource.data.collegeId)
+        && resource.data.status == 'PUBLISHED';
+      allow list: if hasActiveMembership(resource.data.collegeId)
+        && resource.data.status == 'PUBLISHED';
+      allow create, update, delete: if false;
+    }
+
+    // Votes: voter identities are never exposed publicly; deterministic ID {uid}_{type}_{targetId}
+    match /votes/{voteId} {
+      allow get: if isGoogleVerified()
+        && isValidId(voteId)
+        && resource.data.uid == request.auth.uid;
+      allow list: if isGoogleVerified()
+        && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false; // Atomic Cloud Function toggleVote only
+    }
+
+    // Bookmarks: owner-only deterministic ID {uid}_{questionId}
+    match /bookmarks/{bookmarkId} {
+      allow get, list: if isGoogleVerified()
+        && resource.data.uid == request.auth.uid
+        && hasActiveMembership(resource.data.collegeId);
+      allow create: if isGoogleVerified()
+        && isNotRestricted()
+        && isValidId(bookmarkId)
+        && bookmarkId == request.auth.uid + '_' + incoming().questionId
+        && incoming().uid == request.auth.uid
+        && hasActiveMembership(incoming().collegeId)
+        && incoming().keys().hasOnly(['bookmarkId', 'uid', 'collegeId', 'questionId', 'createdAt']);
+      allow update: if false;
+      allow delete: if isGoogleVerified()
+        && isNotRestricted()
+        && resource.data.uid == request.auth.uid;
+    }
+
+    // Reports: reporter sees own; authorized same-college faculty & admins review
+    match /reports/{reportId} {
+      allow get, list: if isGoogleVerified()
+        && (
+          resource.data.reporterUid == request.auth.uid
+          || isAuthorizedFacultyInCollege(resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false; // Cloud Function submitContentReport only
+    }
+
+    // Notifications: recipient reads & marks isRead only
+    match /notifications/{notificationId} {
+      allow get, list: if isGoogleVerified()
+        && resource.data.recipientUid == request.auth.uid;
+      allow update: if isGoogleVerified()
+        && resource.data.recipientUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
+        && incoming().isRead is bool;
+      allow create, delete: if false;
+    }
+
+    // Notification preferences: owner-only read/write
+    match /user_notification_preferences/{uid} {
+      allow get: if isGoogleVerified() && isOwner(uid);
+      allow create, update: if isGoogleVerified()
+        && isOwner(uid)
+        && incoming().keys().hasOnly([
+          'uid', 'newAnswers', 'commentReplies', 'helpfulMarks',
+          'acceptedAnswers', 'discussionUpdates', 'updatedAt'
+        ])
+        && incoming().uid == uid;
+      allow list, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Part 4: Project Assessment, Faculty Approval & Confidential Peer Evaluation
+    // Note: Part 2 `faculty_approvals` remains untouched for faculty role onboarding.
+    // Project evidence approvals use `submission_approvals`.
+    // -------------------------------------------------------------------------
+
+    function isProjectMember(projectId) {
+      return isGoogleVerified()
+        && exists(/databases/$(database)/documents/project_members/$(projectId + '_' + request.auth.uid));
+    }
+
+    function isAssignedFacultyForProject(projectId, collegeId) {
+      return isAuthorizedFacultyInCollege(collegeId)
+        && exists(/databases/$(database)/documents/faculty_assignments/$(projectId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/faculty_assignments/$(projectId + '_' + request.auth.uid)).data.active == true;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId)
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          request.auth.uid in resource.data.memberUids
+          || isAssignedFacultyForProject(projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow list: if hasActiveMembership(resource.data.collegeId)
+        && (
+          request.auth.uid in resource.data.memberUids
+          || request.auth.uid in resource.data.assignedFacultyUids
+          || isAdmin()
+        );
+      allow create, update, delete: if false; // Cloud Functions only
+    }
+
+    match /project_members/{memberId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          resource.data.uid == request.auth.uid
+          || isProjectMember(resource.data.projectId)
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    match /project_milestones/{milestoneId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          isProjectMember(resource.data.projectId)
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    match /project_submissions/{submissionId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          isProjectMember(resource.data.projectId)
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false; // Versioned via Cloud Functions only
+    }
+
+    match /submission_evidence/{evidenceId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          isProjectMember(resource.data.projectId)
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    match /faculty_assignments/{assignmentId} {
+      allow get, list: if isGoogleVerified()
+        && (
+          resource.data.facultyUid == request.auth.uid
+          || isAdmin()
+        );
+      allow create, update, delete: if false; // Admin SDK only
+    }
+
+    // Immutable official faculty approval/rejection records (separate from Part 2 role approvals)
+    match /submission_approvals/{approvalId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          isProjectMember(resource.data.projectId)
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    match /assessment_criteria/{criterionId} {
+      allow get, list: if hasActiveMembership(resource.data.collegeId);
+      allow create, update, delete: if false;
+    }
+
+    match /peer_assessment_campaigns/{campaignId} {
+      allow get, list: if hasActiveMembership(resource.data.collegeId);
+      allow create, update, delete: if false;
+    }
+
+    match /peer_assessment_assignments/{assignmentId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          resource.data.evaluatorUid == request.auth.uid
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    // CRITICAL: Individual peer evaluations are NOT readable directly by students or peers.
+    // Assigned faculty must use `getIndividualPeerEvaluationsForFaculty` so access is audit-logged.
+    match /peer_assessments/{evaluationId} {
+      allow read, write: if false;
+    }
+
+    // CRITICAL: Zero direct client read/write access (evaluator identity isolation).
+    match /confidential_evaluator_mappings/{mappingId} {
+      allow read, write: if false;
+    }
+
+    // Aggregated results visible ONLY when minimum k-anonymity evaluation threshold is met
+    match /assessment_results/{resultId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+          || (
+            isProjectMember(resource.data.projectId)
+            && resource.data.thresholdMet == true
+          )
+        );
+      allow create, update, delete: if false;
+    }
+
+    // Immutable project activity & approval audit log
+    match /project_activity_logs/{logId} {
+      allow get, list: if isGoogleVerified()
+        && hasActiveMembership(resource.data.collegeId)
+        && (
+          isProjectMember(resource.data.projectId)
+          || isAssignedFacultyForProject(resource.data.projectId, resource.data.collegeId)
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    // Legacy reserved aliases kept locked
+    match /projectEvidence/{evidenceId} {
+      allow read, write: if false;
+    }
+
+    match /peerAssessments/{assessmentId} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Part 5: Platform Super Admin Governance, Moderation & Security Audit Logs
+    // -------------------------------------------------------------------------
+    match /moderation_actions/{actionId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false; // Immutable Cloud Function writes only
+    }
+
+    match /security_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false; // Immutable Cloud Function writes only
+    }
+
+    match /platform_settings/{docId} {
+      allow get: if isSignedIn() && docId == 'global';
+      allow list, create, update, delete: if false; // Super admin Cloud Function only
+    }
+  }
+}
